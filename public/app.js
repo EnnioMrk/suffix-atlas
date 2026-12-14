@@ -15,6 +15,14 @@ function apiBase() {
 
 const API = apiBase();
 const termInput = $('#term');
+const term2Input = $('#term2');
+const termLabel = $('#term-label');
+const secondWordField = $('#second-word-field');
+const modeButtons = $$('.mode-option');
+const examplesSingle = $('#examples-single');
+const doubleExamples = $('#examples-double');
+const stageDescription = $('#stage-description');
+const scanNote = $('#scan-note');
 const searchForm = $('#search-form');
 const formError = $('#form-error');
 const scanButton = $('.scan-button');
@@ -34,6 +42,8 @@ const methodDialog = $('#method-dialog');
 
 const state = {
   meta: null,
+  mode: 'single',
+  words: [],
   term: '',
   jobId: null,
   scanning: false,
@@ -91,14 +101,92 @@ function setError(message) {
   }
 }
 
-function validateTerm(value) {
-  const term = value.trim().toLowerCase();
-  if (!term) return { error: 'Enter a word to scan.' };
-  if (term.length > 63) return { error: 'Keep the word to 63 characters or fewer.' };
-  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(term)) {
-    return { error: 'Use one word: letters, numbers, or hyphens. No spaces or dots.' };
+const WORD_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+function validateWords(values) {
+  const words = values.map((value) => String(value ?? '').trim().toLowerCase());
+  if (words.length === 1) {
+    const term = words[0];
+    if (!term) return { error: 'Enter a word to scan.', field: 'term' };
+    if (term.length > 63) return { error: 'Keep the word to 63 characters or fewer.', field: 'term' };
+    if (!WORD_PATTERN.test(term)) {
+      return { error: 'Use one word: letters, numbers, or hyphens. No spaces or dots.', field: 'term' };
+    }
+    return { words: [term], term };
   }
-  return { term };
+
+  const [first, second] = words;
+  if (!first) return { error: 'Enter the first word to scan.', field: 'term' };
+  if (!second) return { error: 'Enter the second word to scan.', field: 'term2' };
+  const fields = ['term', 'term2'];
+  for (let index = 0; index < 2; index += 1) {
+    const word = words[index];
+    if (word.length > 63) {
+      return { error: 'Keep each word to 63 characters or fewer.', field: fields[index] };
+    }
+    if (!WORD_PATTERN.test(word)) {
+      return { error: 'Use letters, numbers, or hyphens in each word. No spaces or dots.', field: fields[index] };
+    }
+  }
+  if (`${first}-${second}s`.length > 63) {
+    return { error: 'Those words make a name longer than 63 characters.', field: 'term2' };
+  }
+  return { words: [first, second], term: `${first} ${second}` };
+}
+
+function wordVariants(words) {
+  if (words.length === 1) return [words[0]];
+  const joined = `${words[0]}${words[1]}`;
+  const hyphenated = `${words[0]}-${words[1]}`;
+  return [...new Set([joined, `${joined}s`, hyphenated, `${hyphenated}s`])];
+}
+
+function queryWords(value) {
+  if (!value) return null;
+  const parts = value.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 1 || parts.length === 2) return parts;
+  return null;
+}
+
+function updateScanNote() {
+  const base = state.meta?.total || 1900;
+  if (state.mode === 'double') {
+    scanNote.textContent = `${formatNumber(base * 4)} names per scan (4 per suffix): word1word2, word1word2s, word1-word2, word1-word2s.`;
+  } else {
+    scanNote.textContent = `${formatNumber(base)} suffixes per scan. One word, no dots.`;
+  }
+}
+
+function setMode(mode) {
+  if (!['single', 'double'].includes(mode)) return;
+  state.mode = mode;
+  const double = mode === 'double';
+  for (const button of modeButtons) {
+    button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+  }
+  secondWordField.hidden = !double;
+  termLabel.textContent = double ? 'First word' : 'Word to scan';
+  termInput.placeholder = double ? 'cloud' : 'google';
+  examplesSingle.hidden = double;
+  doubleExamples.hidden = !double;
+  stageDescription.textContent = double
+    ? 'Each mark is one word-pair name across the suffix index. Green marks resolve; dark marks answer directly.'
+    : 'Each mark is one public suffix. Green marks resolve; dark marks answer directly.';
+  const base = state.meta?.total || 1900;
+  $('#stat-total').textContent = `/ ${formatNumber(base * (double ? 4 : 1))}`;
+  updateScanNote();
+}
+
+function resetField(total) {
+  field.total = total;
+  field.target = 0;
+  field.checked = 0;
+  field.marks = new Set();
+  field.directMarks = new Set();
+  field.complete = false;
+  $('#stat-total').textContent = `/ ${formatNumber(total)}`;
+  resizeField();
+  startFieldAnimation();
 }
 
 async function request(path, options = {}) {
@@ -130,17 +218,21 @@ async function loadMeta() {
     const meta = await request('meta');
     state.meta = meta;
     $('#root-count').textContent = `${formatNumber(meta.tlds)} TLDs in the root`;
-    $('#scan-total').textContent = formatNumber(meta.total);
     $$('.method-total').forEach((element) => {
       element.textContent = formatNumber(meta.total);
     });
     $('#index-updated').textContent = meta.fetchedAt
       ? `Index from ${new Date(meta.fetchedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`
       : 'IANA root index';
-    field.total = meta.total;
-    $('#stat-total').textContent = `/ ${formatNumber(meta.total)}`;
-    resizeField();
+    updateScanNote();
+    if (!state.scanning) {
+      const total = meta.total * (state.mode === 'double' ? 4 : 1);
+      field.total = total;
+      $('#stat-total').textContent = `/ ${formatNumber(total)}`;
+      resizeField();
+    }
   } catch {
+    updateScanNote();
     $('#index-updated').textContent = 'IANA root index';
   }
 }
@@ -148,6 +240,7 @@ async function loadMeta() {
 function setScanning(isScanning) {
   state.scanning = isScanning;
   scanButton.disabled = isScanning;
+  for (const button of modeButtons) button.disabled = isScanning;
   buttonLabel.textContent = isScanning ? 'Scanning' : 'Scan';
   stage.setAttribute('aria-busy', String(isScanning));
   document.body.classList.toggle('is-scanning', isScanning);
@@ -259,7 +352,7 @@ function drawField() {
   const remaining = Math.max(0, total - Math.round(checkedCount));
   field.canvas.setAttribute(
     'aria-label',
-    `${formatNumber(Math.round(checkedCount))} of ${formatNumber(total)} suffixes checked; ${formatNumber(field.marks.size)} resolve.${field.complete ? ' Scan complete.' : ''}`,
+    `${formatNumber(Math.round(checkedCount))} of ${formatNumber(total)} names checked; ${formatNumber(field.marks.size)} resolve.${field.complete ? ' Scan complete.' : ''}`,
   );
   field.canvas.dataset.remaining = String(remaining);
 }
@@ -303,7 +396,7 @@ function updateStage(job) {
   const samples = (job.sample || []).slice(0, 4);
   $('#sample-line').textContent = samples.length
     ? `Found ${samples.join(' · ')}`
-    : `Looking for ${job.term} across every suffix.`;
+    : `Looking for ${(job.variants || [job.term]).join(', ')} across every suffix.`;
 }
 
 function finishScan(job) {
@@ -332,7 +425,9 @@ function finishScan(job) {
   };
 
   const directMarks = new Set(
-    state.results.filter((result) => result.category === 'direct').map((result) => result.suffixIndex),
+    state.results
+      .filter((result) => result.category === 'direct')
+      .map((result) => result.fieldIndex ?? result.suffixIndex),
   );
   setFieldState({
     total: job.total,
@@ -356,7 +451,7 @@ function finishScan(job) {
   $('#results-count').textContent = `${formatNumber(summary.found)} address${summary.found === 1 ? '' : 'es'}`;
   $('#results-summary').textContent = summary.found
     ? `${formatNumber(summary.direct)} direct · ${formatNumber(summary.canonical)} live after redirect · ${formatNumber(summary.external)} redirect away · scan took ${formatDuration(summary.elapsedMs)}`
-    : `${formatNumber(job.total)} suffixes checked · no names resolve for “${job.term}”`;
+    : `${formatNumber(job.total)} names checked · no names resolve for “${job.term}”`;
   if (summary.wildcards > 0) {
     wildcardNote.hidden = false;
     wildcardNote.textContent = `${formatNumber(summary.wildcards)} wildcard suffix${summary.wildcards === 1 ? '' : 'es'} skipped: they resolve every name, so they are not sites.`;
@@ -402,25 +497,30 @@ function failScan(message) {
   startFieldAnimation();
 }
 
-async function runScan(rawTerm, { updateUrl = true } = {}) {
+async function runScan(rawWords, { updateUrl = true } = {}) {
   if (state.scanning) return;
-  const validation = validateTerm(rawTerm);
+  const values = Array.isArray(rawWords) ? rawWords : [rawWords];
+  const validation = validateWords(values);
   if (validation.error) {
     setError(validation.error);
-    termInput.focus();
+    (validation.field === 'term2' ? term2Input : termInput).focus();
     return;
   }
+  const words = validation.words;
   const term = validation.term;
+  setMode(words.length === 2 ? 'double' : 'single');
   setError('');
   clearTimeout(state.pollTimer);
   state.pollTimer = null;
+  state.words = words;
   state.term = term;
   state.jobId = null;
   state.results = [];
   state.summary = null;
   state.activeTab = 'direct';
   state.pollFailures = 0;
-  termInput.value = term;
+  termInput.value = words[0];
+  if (words[1]) term2Input.value = words[1];
   document.title = `${term} · Suffix Atlas`;
   results.hidden = true;
   results.classList.remove('is-revealed');
@@ -434,24 +534,23 @@ async function runScan(rawTerm, { updateUrl = true } = {}) {
   $('#stat-direct').textContent = '—';
   $('#stat-found').textContent = '0';
   $('#stat-checked').textContent = '0';
-  $('#stat-total').textContent = `/ ${formatNumber(state.meta?.total || 1666)}`;
   $('#progress-fill').style.width = '0%';
   $('#phase-line').textContent = 'Resolving DNS';
-  $('#sample-line').textContent = `Looking for ${term} across every suffix.`;
-  setFieldState({ total: state.meta?.total || 1666, target: 0, marks: new Set(), directMarks: new Set(), complete: false });
-  field.checked = 0;
-  drawField();
+  $('#sample-line').textContent = `Looking for ${wordVariants(words).join(', ')} across every suffix.`;
+  const expectedTotal = (state.meta?.total || 1900) * (words.length === 2 ? 4 : 1);
+  resetField(expectedTotal);
 
   if (updateUrl) {
     const url = new URL(window.location.href);
-    url.searchParams.set('q', term);
+    url.searchParams.set('q', words.join(' '));
     window.history.replaceState({}, '', url);
   }
 
   try {
+    const body = words.length === 2 ? { term: words[0], second: words[1] } : { term: words[0] };
     const start = await request('search', {
       method: 'POST',
-      body: JSON.stringify({ term }),
+      body: JSON.stringify(body),
     });
     state.jobId = start.id;
     field.total = start.total;
@@ -600,7 +699,7 @@ function emptyCopy(tab) {
         title: 'No names found.',
         text: state.summary?.wildcards
           ? 'No real names resolve. Wildcard suffixes are skipped because they answer every name.'
-          : 'None of the suffixes in this index resolve for this word.',
+          : 'None of the names in this index resolve for this search.',
         action: '',
         target: '',
       };
@@ -617,7 +716,7 @@ function emptyCopy(tab) {
       title: 'No names answered.',
       text: state.results.length
         ? 'The names resolve, but no HTTP response came back.'
-        : 'None of the suffixes in this index resolve for this word.',
+        : 'None of the names in this index resolve for this search.',
       action: state.results.length ? 'Show all found' : '',
       target: 'all',
     };
@@ -632,7 +731,7 @@ function emptyCopy(tab) {
   }
   return {
     title: 'No names found.',
-    text: 'None of the suffixes in this index resolve for this word.',
+    text: 'None of the names in this index resolve for this search.',
     action: '',
     target: '',
   };
@@ -696,7 +795,7 @@ function downloadCsv() {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `suffix-atlas-${state.term || 'scan'}.csv`;
+  link.download = `suffix-atlas-${(state.term || 'scan').replace(/\s+/g, '-')}.csv`;
   document.body.append(link);
   link.click();
   link.remove();
@@ -710,16 +809,50 @@ function openMethod() {
 
 searchForm.addEventListener('submit', (event) => {
   event.preventDefault();
-  runScan(termInput.value);
+  const words = state.mode === 'double' ? [termInput.value, term2Input.value] : [termInput.value];
+  runScan(words);
 });
 
 termInput.addEventListener('input', () => setError(''));
+term2Input.addEventListener('input', () => setError(''));
+
+modeButtons.forEach((button) => {
+  button.addEventListener('click', () => {
+    const mode = button.dataset.mode;
+    if (state.scanning || state.mode === mode) return;
+    setMode(mode);
+    setError('');
+    results.hidden = true;
+    results.classList.remove('is-revealed');
+    wildcardNote.hidden = true;
+    wildcardNote.textContent = '';
+    document.body.classList.remove('has-results', 'is-complete', 'is-error');
+    const total = (state.meta?.total || 1900) * (mode === 'double' ? 4 : 1);
+    resetField(total);
+    $('#stat-checked').textContent = '0';
+    $('#stat-found').textContent = '0';
+    $('#stat-direct').textContent = '—';
+    $('#state-label').textContent = 'Ready';
+    $('#phase-line').textContent = 'Ready';
+    $('#sample-line').textContent = 'Type a word or a pair to fill the field.';
+    $('#progress-fill').style.width = '0%';
+    document.title = 'Suffix Atlas — every address for your words';
+    const target = mode === 'double' && termInput.value.trim() ? term2Input : termInput;
+    target.focus();
+  });
+});
 
 $$('[data-example]').forEach((button) => {
   button.addEventListener('click', () => {
     if (state.scanning) return;
+    const second = button.dataset.second;
     termInput.value = button.dataset.example;
-    runScan(button.dataset.example);
+    if (second) {
+      term2Input.value = second;
+      runScan([button.dataset.example, second]);
+    } else {
+      runScan([button.dataset.example]);
+    }
   });
 });
 
@@ -765,10 +898,11 @@ window.addEventListener('keydown', (event) => {
 });
 
 window.addEventListener('popstate', () => {
-  const term = new URLSearchParams(window.location.search).get('q');
-  if (term && !state.scanning) {
-    termInput.value = term;
-    runScan(term, { updateUrl: false });
+  const words = queryWords(new URLSearchParams(window.location.search).get('q'));
+  if (words && !state.scanning) {
+    termInput.value = words[0];
+    if (words[1]) term2Input.value = words[1];
+    runScan(words, { updateUrl: false });
   }
 });
 
@@ -781,10 +915,11 @@ window.addEventListener('resize', resizeField);
 resizeField();
 loadMeta();
 
-const initialTerm = new URLSearchParams(window.location.search).get('q');
-if (initialTerm) {
-  termInput.value = initialTerm;
-  runScan(initialTerm, { updateUrl: false });
+const initialWords = queryWords(new URLSearchParams(window.location.search).get('q'));
+if (initialWords) {
+  termInput.value = initialWords[0];
+  if (initialWords[1]) term2Input.value = initialWords[1];
+  runScan(initialWords, { updateUrl: false });
 } else if (window.matchMedia('(pointer: fine)').matches && window.innerWidth > 700) {
   setTimeout(() => termInput.focus({ preventScroll: true }), 120);
 }

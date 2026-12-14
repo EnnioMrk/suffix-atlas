@@ -2,7 +2,7 @@ import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getSuffixIndex, normalizeTerm } from './tlds.mjs';
+import { getSuffixIndex, normalizeSearch } from './tlds.mjs';
 import { createScan, publicJob } from './scanner.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -152,7 +152,7 @@ const server = http.createServer(async (request, response) => {
         sendJson(response, 400, { error: 'Send a JSON body with a term.' });
         return;
       }
-      const normalized = normalizeTerm(payload?.term);
+      const normalized = normalizeSearch(payload);
       if (normalized.error) {
         sendJson(response, 422, { error: normalized.error });
         return;
@@ -162,7 +162,7 @@ const server = http.createServer(async (request, response) => {
         return;
       }
       const suffixIndex = await getSuffixIndex();
-      const job = await createScan(normalized.term, suffixIndex);
+      const job = await createScan(normalized.words, suffixIndex);
       jobs.set(job.id, job);
       active.add(job.id);
       job.promise.finally(() => {
@@ -172,6 +172,8 @@ const server = http.createServer(async (request, response) => {
       sendJson(response, 202, {
         id: job.id,
         term: job.term,
+        words: job.words,
+        variants: job.variants,
         total: job.total,
         source: job.source,
         tlds: job.tlds,

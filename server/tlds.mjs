@@ -211,14 +211,81 @@ export async function getSuffixIndex() {
   }
 }
 
-export function normalizeTerm(input) {
-  if (typeof input !== 'string') return { error: 'Enter a word to scan.' };
+const WORD_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+function parseWord(input) {
+  if (typeof input !== 'string') return { error: 'empty' };
   let term = input.trim().toLowerCase();
   term = term.replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/\.$/, '');
-  if (!term) return { error: 'Enter a word to scan.' };
-  if (term.length > 63) return { error: 'Keep the word to 63 characters or fewer.' };
-  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(term)) {
+  if (!term) return { error: 'empty' };
+  if (term.length > 63) return { error: 'long' };
+  if (!WORD_PATTERN.test(term)) return { error: 'pattern' };
+  return { term };
+}
+
+export function normalizeTerm(input) {
+  const parsed = parseWord(input);
+  if (parsed.error === 'empty') return { error: 'Enter a word to scan.' };
+  if (parsed.error === 'long') return { error: 'Keep the word to 63 characters or fewer.' };
+  if (parsed.error === 'pattern') {
     return { error: 'Use one word: letters, numbers, or hyphens. No spaces or dots.' };
   }
-  return { term };
+  return { term: parsed.term };
+}
+
+export function buildWordVariants(words) {
+  const [first, second] = words;
+  if (!second) return [first];
+  const joined = `${first}${second}`;
+  const hyphenated = `${first}-${second}`;
+  return [...new Set([joined, `${joined}s`, hyphenated, `${hyphenated}s`])];
+}
+
+export function normalizeSearch(payload) {
+  let rawWords;
+  if (Array.isArray(payload?.words)) {
+    rawWords = payload.words;
+  } else if (typeof payload?.term === 'string') {
+    const second = payload.second ?? payload.term2;
+    if (typeof second === 'string' && second.trim() !== '') {
+      rawWords = [payload.term, second];
+    } else {
+      const parts = payload.term.trim().split(/\s+/).filter(Boolean);
+      rawWords = parts.length ? parts : [payload.term];
+    }
+  } else {
+    rawWords = [];
+  }
+
+  if (rawWords.length === 1) {
+    const normalized = normalizeTerm(rawWords[0]);
+    if (normalized.error) return normalized;
+    return {
+      words: [normalized.term],
+      term: normalized.term,
+      variants: [normalized.term],
+    };
+  }
+
+  if (rawWords.length !== 2) {
+    return { error: 'Enter one word, or two words to scan.' };
+  }
+
+  const labels = ['first', 'second'];
+  const words = [];
+  for (let index = 0; index < 2; index += 1) {
+    const parsed = parseWord(rawWords[index]);
+    if (parsed.error === 'empty') return { error: `Enter the ${labels[index]} word to scan.` };
+    if (parsed.error === 'long') return { error: 'Keep each word to 63 characters or fewer.' };
+    if (parsed.error === 'pattern') {
+      return { error: 'Use letters, numbers, or hyphens in each word. No spaces or dots.' };
+    }
+    words.push(parsed.term);
+  }
+
+  const variants = buildWordVariants(words);
+  if (variants.some((variant) => variant.length > 63)) {
+    return { error: 'Those words make a name longer than 63 characters.' };
+  }
+  return { words, term: words.join(' '), variants };
 }

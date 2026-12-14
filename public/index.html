@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <meta name="description" content="Scan every public suffix for a word, resolve the names, and see which sites answer without redirects.">
-  <title>Suffix Atlas — every address for one word</title>
+  <meta name="description" content="Scan every public suffix for a word or a pair of words, resolve the names, and see which sites answer without redirects.">
+  <title>Suffix Atlas — every address for your words</title>
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="preload" href="./fonts/work-sans-300-600.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="./fonts/plex-mono-400.woff2" as="font" type="font/woff2" crossorigin>
@@ -41,47 +41,76 @@
       <div class="workspace">
         <section class="controls" aria-labelledby="page-title">
           <div class="intro">
-            <h1 id="page-title"><span>Every address</span><span>for one word.</span></h1>
-            <p class="lead">Scan the public suffix index, then see which sites answer in place. Redirects stay out of the direct list.</p>
+            <h1 id="page-title"><span>Every address</span><span>for your words.</span></h1>
+            <p class="lead">Scan the public suffix index for one word or a pair, then see which sites answer in place. Redirects stay out of the direct list.</p>
 
             <form id="search-form" novalidate>
-              <label class="field-label" for="term">Word to scan</label>
-              <div class="search-row">
-                <input
-                  id="term"
-                  name="term"
-                  type="text"
-                  inputmode="search"
-                  autocomplete="off"
-                  autocapitalize="none"
-                  autocorrect="off"
-                  spellcheck="false"
-                  placeholder="google"
-                  maxlength="63"
-                  aria-describedby="scan-note form-error"
-                >
+              <div class="mode-switch" role="group" aria-label="Search method">
+                <button class="mode-option" type="button" data-mode="single" aria-pressed="true">One word</button>
+                <button class="mode-option" type="button" data-mode="double" aria-pressed="false">Two words</button>
+              </div>
+              <div class="search-fields">
+                <div class="word-field">
+                  <label class="field-label" for="term" id="term-label">Word to scan</label>
+                  <input
+                    id="term"
+                    name="term"
+                    type="text"
+                    inputmode="search"
+                    autocomplete="off"
+                    autocapitalize="none"
+                    autocorrect="off"
+                    spellcheck="false"
+                    placeholder="google"
+                    maxlength="63"
+                    aria-describedby="scan-note form-error"
+                  >
+                </div>
+                <div class="word-field" id="second-word-field" hidden>
+                  <label class="field-label" for="term2">Second word</label>
+                  <input
+                    id="term2"
+                    name="term2"
+                    type="text"
+                    inputmode="search"
+                    autocomplete="off"
+                    autocapitalize="none"
+                    autocorrect="off"
+                    spellcheck="false"
+                    placeholder="kitchen"
+                    maxlength="63"
+                    aria-describedby="scan-note form-error"
+                  >
+                </div>
                 <button class="scan-button" type="submit">
                   <span class="button-label">Scan</span>
                   <span class="button-progress" aria-hidden="true"></span>
                 </button>
               </div>
-              <p class="form-note" id="scan-note"><span id="scan-total">1,900</span> suffixes per scan. One word, no dots.</p>
+              <p class="form-note" id="scan-note">1,900 suffixes per scan. One word, no dots.</p>
               <p class="form-error" id="form-error" role="alert" hidden></p>
             </form>
 
-            <div class="examples" aria-label="Example scans">
+            <div class="examples" aria-label="Example scans" id="examples-single">
               <span>Try</span>
               <button type="button" data-example="google">google</button>
               <button type="button" data-example="mozilla">mozilla</button>
               <button type="button" data-example="nike">nike</button>
               <button type="button" data-example="bbc">bbc</button>
             </div>
+            <div class="examples" aria-label="Example two-word scans" id="examples-double" hidden>
+              <span>Try</span>
+              <button type="button" data-example="cloud" data-second="kitchen">cloud kitchen</button>
+              <button type="button" data-example="coffee" data-second="shop">coffee shop</button>
+              <button type="button" data-example="real" data-second="estate">real estate</button>
+              <button type="button" data-example="food" data-second="truck">food truck</button>
+            </div>
             <noscript><p class="noscript">This scan needs JavaScript to reach the suffix index.</p></noscript>
           </div>
 
           <div class="test-note">
             <h2>The test</h2>
-            <p>A name is direct when HTTPS answers 2xx with no redirect. The scan also reports names that redirect, block the request, or resolve without a site.</p>
+            <p>A name is direct when HTTPS answers 2xx with no redirect. For two words, the scan tries joined, plural, hyphenated, and hyphenated plural names. It also reports names that redirect, block the request, or resolve without a site.</p>
             <button type="button" class="text-link" data-method>Read the method</button>
           </div>
         </section>
@@ -91,7 +120,7 @@
             <div class="stage-head">
               <div>
                 <h2 id="stage-title">The suffix field</h2>
-                <p>Each mark is one public suffix. Green marks resolve; dark marks answer directly.</p>
+                <p id="stage-description">Each mark is one public suffix. Green marks resolve; dark marks answer directly.</p>
               </div>
               <span class="scan-state" id="scan-state" aria-live="polite"><span class="status-dot" aria-hidden="true"></span><span id="state-label">Ready</span></span>
             </div>
@@ -181,10 +210,13 @@
       </button>
     </div>
     <div class="dialog-body">
-      <p class="dialog-lead">Suffix Atlas looks for one word in the public suffix space: the endings in the IANA root zone, plus a set of common multi-level registries such as <code>co.uk</code> and <code>com.au</code>.</p>
+      <p class="dialog-lead">Suffix Atlas looks for one word, or a pair of words, in the public suffix space: the endings in the IANA root zone, plus a set of common multi-level registries such as <code>co.uk</code> and <code>com.au</code>.</p>
 
       <h3>Coverage</h3>
-      <p>The scan tests <span class="method-total">1,900</span> candidate names: one name per suffix. It does not search page content or find subdomains such as <code>maps.google.com</code>. A public suffix is not a website. A name enters the results when it resolves; the tabs separate those that answer from those that do not.</p>
+      <p>The scan tests every suffix in the index: one candidate name per suffix for one word, or four candidate names per suffix for two words. It does not search page content or find subdomains such as <code>maps.google.com</code>. A public suffix is not a website. A name enters the results when it resolves; the tabs separate those that answer from those that do not.</p>
+
+      <h3>Two words</h3>
+      <p>With two words, the scan builds four name forms for every suffix: joined (<code>word1word2</code>), joined with an <code>s</code> (<code>word1word2s</code>), hyphenated (<code>word1-word2</code>), and hyphenated with an <code>s</code> (<code>word1-word2s</code>). For <code>cloud</code> and <code>kitchen</code>, it tests <code>cloudkitchen</code>, <code>cloudkitchens</code>, <code>cloud-kitchen</code>, and <code>cloud-kitchens</code> under each suffix.</p>
 
       <h3>Direct</h3>
       <p>Direct means the HTTPS endpoint for the apex name answers with a 2xx status and no redirect. The HTTPS request is sent once, and redirects are never followed to turn a redirect into a direct result.</p>
@@ -196,7 +228,7 @@
       <p>Reachable means the server answered any HTTP status. A redirect from the apex to a subdomain of the same site, such as <code>www</code> or <code>store</code>, is followed and reported as <em>live after redirect</em>, not as direct. Redirects to another site are labelled <em>redirects away</em>.</p>
 
       <h3>Limits</h3>
-      <p>Some sites block automated requests with 403 or 429 responses. Those names are reachable but not direct. The probe uses public IPv4 addresses; an IPv6-only site can show no answer. DNS and web responses change; a scan records a moment, not a permanent state. Results are held in memory and are not saved.</p>
+      <p>Some sites block automated requests with 403 or 429 responses. Those names are reachable but not direct. The probe uses public IPv4 addresses; an IPv6-only site can show no answer. DNS and web responses change; a scan records a moment, not a permanent state. A two-word scan checks four times as many names, so it can take longer. Results are held in memory and are not saved.</p>
     </div>
   </dialog>
 

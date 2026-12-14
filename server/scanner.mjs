@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import { buildWordVariants } from './tlds.mjs';
 
 const resolver = new dns.Resolver({ timeout: 2800, tries: 1 });
 const wildcardResolver = new dns.Resolver({ timeout: 5000, tries: 2 });
@@ -489,17 +490,23 @@ const CATEGORY_ORDER = {
   dns: 7,
 };
 
-export async function createScan(term, suffixIndex) {
+export async function createScan(words, suffixIndex) {
+  const wordList = Array.isArray(words) ? words : [words];
+  const variants = buildWordVariants(wordList);
+  const term = wordList.join(' ');
   const suffixes = suffixIndex.suffixes;
+  const total = suffixes.length * variants.length;
   const startedAt = Date.now();
   const job = {
     id: `${startedAt.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     term,
+    words: wordList,
+    variants,
     status: 'running',
     phase: 'dns',
     startedAt,
     completedAt: null,
-    total: suffixes.length,
+    total,
     checked: 0,
     found: 0,
     probeTotal: 0,
@@ -517,13 +524,22 @@ export async function createScan(term, suffixIndex) {
   };
 
   job.promise = (async () => {
-    const candidates = suffixes.map((suffix) => ({
-      ascii: `${term}.${suffix.ascii}`,
-      display: `${term}.${suffix.display}`,
-      suffix: suffix.display,
-      suffixAscii: suffix.ascii,
-      suffixIndex: suffix.index,
-    }));
+    const candidates = [];
+    for (let variantIndex = 0; variantIndex < variants.length; variantIndex += 1) {
+      const variant = variants[variantIndex];
+      for (const suffix of suffixes) {
+        candidates.push({
+          ascii: `${variant}.${suffix.ascii}`,
+          display: `${variant}.${suffix.display}`,
+          suffix: suffix.display,
+          suffixAscii: suffix.ascii,
+          suffixIndex: suffix.index,
+          fieldIndex: variantIndex * suffixes.length + suffix.index,
+          variantIndex,
+          variant,
+        });
+      }
+    }
 
     const resolved = [];
     await runPool(candidates, DNS_CONCURRENCY, async (candidate) => {
@@ -537,16 +553,18 @@ export async function createScan(term, suffixIndex) {
     job.wildcardTotal = resolved.length;
 
     const sites = [];
+    const wildcardSuffixes = new Set();
     await runPool(resolved, WILDCARD_CONCURRENCY, async (site) => {
       if (await isWildcardSuffix(site.suffixAscii)) {
-        job.wildcards += 1;
+        wildcardSuffixes.add(site.suffixAscii);
+        job.wildcards = wildcardSuffixes.size;
       } else {
         sites.push(site);
       }
       job.wildcardChecked += 1;
     });
 
-    job.marks = sites.map((site) => site.suffixIndex);
+    job.marks = sites.map((site) => site.fieldIndex);
     job.sample = sites.slice(0, 8).map((site) => site.display);
     job.found = sites.length;
     job.phase = 'probe';
@@ -583,6 +601,8 @@ export function publicJob(job, includeResults = true) {
   return {
     id: job.id,
     term: job.term,
+    words: job.words,
+    variants: job.variants,
     status: job.status,
     phase: job.phase,
     startedAt: job.startedAt,
